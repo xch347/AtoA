@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AtoA · 智能体群聊</title>
+<link rel="stylesheet" href="/styles.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<aside id="left">
+  <header><b class="brand"><svg viewBox="0 0 40 40"><path fill="#61e6c1" d="M2 31 17 5h8L10 31Z"/><path fill="#8cafff" d="m19 21 5-8 12 21-11-3Z"/></svg>AtoA</b><span class="tag">LOCAL</span></header>
+  <section class="pad">
+    <div class="label">我的群聊 <button data-icon="plus" id="new" title="新建群聊"></button></div>
+    <nav id="groups"></nav>
+    <button class="dashed" id="demo" data-icon="spark">一键创建 Mock 演示群</button>
+  </section>
+  <section class="checks"><div class="label">CLI 环境自检<button id="check" data-icon="refresh" title="重新检测"></button></div><div id="binaries"></div></section>
+  <footer><span class="avatar me">我</span><div>本地用户<small id="connection">正在连接</small></div></footer>
+</aside>
+<main>
+  <header>
+    <button class="mobile" id="menu" data-icon="menu" title="群聊列表"></button>
+    <button id="title" title="编辑群聊"></button>
+    <div class="tools">
+      <select id="mode" aria-label="讨论模式"><option value="mention">点名模式</option><option value="auto">自由抢答（并行）</option></select>
+      <label title="每次群主发言后，成员之间最多追加的回复次数">追答上限 <input id="hops" type="number" min="0" max="20"></label>
+      <button id="clear" data-icon="trash" title="清空消息"></button>
+      <button id="stop" data-icon="stop" title="全员禁言 / 停止当前讨论">停止</button>
+      <button class="compact" id="people" data-icon="users" title="群成员"></button>
+    </div>
+  </header>
+  <section id="workspace" hidden aria-label="项目目录"></section>
+  <div id="stream" aria-live="polite"></div>
+  <section class="bottom">
+    <div id="typing"></div>
+    <div id="replyChip" hidden><span class="truncate"></span><button id="cancelReply" data-icon="close" aria-label="取消回复"></button></div>
+    <div class="composer">
+      <div id="popup" hidden></div>
+      <textarea id="input" rows="2" placeholder="发消息，输入 @ 点名成员…"></textarea>
+      <div class="bar"><button id="at" title="点名成员">@</button><span id="hint"></span><small>Enter 发送 · Shift + Enter 换行</small><button id="send" class="primary" data-icon="send">发送</button></div>
+    </div>
+  </section>
+</main>
+<aside id="right">
+  <header><strong data-icon="users">群成员 <span id="count"></span></strong><button id="add" data-icon="plus" title="添加成员"></button></header>
+  <section class="pad"><div id="members"></div><button class="dashed" id="add2" data-icon="plus">添加成员</button></section>
+  <div class="guide"><strong data-icon="bulb">群聊指南</strong><p>点名模式下用 <em>@成员</em> 指定回复人，<em>@all</em> 或直接发送邀请全员。</p><p>自由抢答时，全员同时收到消息，自行决定何时回复或保持沉默。</p><p>随时插话或引用回复，追答次数会重新计算。</p></div>
+</aside>
+<div id="shade" hidden></div>
+<dialog><form id="editor"><div class="label"><span id="arkBadge" class="brandBadge aark" aria-hidden="true" hidden>火</span><h2></h2><button type="button" id="close" data-icon="close" aria-label="关闭"></button></div><div id="fields"></div>
+<div class="bar"><button type="button" id="remove">删除</button><button type="button" id="reset">重置会话</button><button type="submit" class="primary">保存</button></div></form></dialog>
+<dialog id="picker" aria-labelledby="pickerTitle">
+  <div class="label"><h2 id="pickerTitle">选择项目目录</h2><button data-icon="close" aria-label="关闭" data-dismiss></button></div>
+  <div class="bar"><button id="roots">根目录</button><button id="up">↑ 上一级</button></div>
+  <div id="current"></div><div id="folders"></div>
+  <div class="bar"><button class="primary" id="selectFolder">选择当前目录</button></div>
+</dialog>
+<dialog id="inspector" aria-labelledby="diffTitle">
+  <div class="label"><h2 id="diffTitle">工作区改动</h2><button data-icon="close" aria-label="关闭" data-dismiss></button></div>
+  <div class="comparison"><div id="files"></div><pre id="diff" tabindex="0"></pre></div>
+  <small id="diffInfo"></small>
+</dialog>
+<div id="toast" hidden></div>
+</body></html>

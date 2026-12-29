@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+data/
+logs/
+build/
+dist/
+*.spec
+.venv/
+.check/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.db
+*.sqlite*
+*.log

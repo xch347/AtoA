@@ -1,0 +1,1 @@
+{"permissions":{"allow":["read_file(*)"],"deny":["write_file(*)","command(*)","mcp(*)"]}}
