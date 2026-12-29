@@ -71,17 +71,20 @@ class AgentInput(AgentFields):
 
     @model_validator(mode="after")
     def configure(self):
+        if self.adapter_type in ("api", "ark"):
+            self.api_key = self.api_key.strip()
+            if self.api_key.startswith("env:") and not re.fullmatch(r"env:[A-Za-z_]\w*", self.api_key):
+                raise ValueError("环境变量格式应为 env:VAR_NAME")
+        else:
+            self.api_key = ""
         if self.adapter_type == "api":
             self.api_base_url = provider_base(self.api_base_url)
             if not self.model.strip():
                 raise ValueError("API 成员必须填写模型 ID")
-            self.api_key = self.api_key.strip()
-            if self.api_key.startswith("env:") and not re.fullmatch(r"env:[A-Za-z_]\w*", self.api_key):
-                raise ValueError("环境变量格式应为 env:VAR_NAME")
             self.permission = "chat"
             self.profile = self.cli_path = ""
         else:
-            self.api_base_url = self.api_key = ""
+            self.api_base_url = ""
         return self
 
 

@@ -47,7 +47,7 @@ python build_exe.py
 | 成员 | 准备工作 |
 | --- | --- |
 | Codex、Antigravity、Claude | 分别安装并登录对应的官方 CLI（`codex`、`agy`、`claude`）。路径留空会自动查找，也可指定可信的可执行文件。 |
-| 火山引擎订阅 CLI | 安装 Codex CLI，在 `CODEX_HOME`（默认 `~/.codex`）配置 `ark-agent-plan.config.toml`，设置配置对应的环境变量（默认 `ARK_AGENT_PLAN_API_KEY`）。安装 `arkcli` 可查询套餐模型。 |
+| 火山引擎订阅 CLI | 安装 Codex CLI 后，在添加或编辑成员时直接粘贴火山方舟订阅 API Key。也可填写 `env:ARK_AGENT_PLAN_API_KEY`，或留空读取配置指定的环境变量（默认 `ARK_AGENT_PLAN_API_KEY`）。首次对话时，AtoA 会复用已有配置，缺少配置时自动在 `CODEX_HOME`（默认 `~/.codex`）创建不含密钥的 `ark-agent-plan.config.toml`。可选安装 `arkcli` 查询套餐模型。 |
 | 付费 API（OpenAI 兼容） | 填写服务商的 API Base URL、模型 ID 和密钥引用，如 `env:DEEPSEEK_API_KEY`。仅参与讨论，不操作本地文件。 |
 
 ## 绑定项目与审查改动

@@ -6,7 +6,7 @@ import runpy
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 import pytest
@@ -19,10 +19,13 @@ from backend.adapters.ark_cli import PLAN_MODELS, find_ark_profile, read_arkcli_
 from backend.adapters.base import AdapterEvent, TurnResult
 from backend.adapters.openai_api import OpenAIAPI, resolve_api_key
 from backend.db import Database
-from backend.main import create_app
 from backend.models import AgentInput, BinaryStatus, GroupInput
 from backend.orchestrator import Orchestrator, mentions
 from backend.workspace import validate_workspace
+
+# Importing main also constructs the default app. Keep local secrets out of tests.
+with patch("dotenv.load_dotenv"):
+    from backend.main import create_app
 
 
 @pytest.mark.parametrize("frozen", [False, True])
@@ -487,6 +490,62 @@ def test_web(tmp_path):
         assert client.get(path).status_code==404
 
 
+def test_ark_turn_private_env_and_bootstrap(tmp_path, monkeypatch):
+    home = tmp_path / "codex"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setenv("ARKCLI_HOME", str(tmp_path))
+    monkeypatch.delenv("ARK_AGENT_PLAN_API_KEY", raising=False)
+    secret = "test-ark-private-1234"
+    agent = dict(api_key=secret, cli_path="", session_id=None, model="", effort="")
+    adapter = ArkSub()
+    monkeypatch.setattr(adapter, "resolve", lambda _: "codex.exe")
+
+    async def run():
+        proc = Mock(returncode=1, stdout=asyncio.StreamReader(), stderr=asyncio.StreamReader())
+        proc.stdin.drain = AsyncMock()
+        proc.wait = AsyncMock(return_value=1)
+        proc.stdout.feed_eof()
+        proc.stderr.feed_data(f"{secret}{'x' * 2970} failed: {secret}".encode())
+        proc.stderr.feed_eof()
+        spawn = AsyncMock(return_value=proc)
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+        with pytest.raises(RuntimeError) as error:
+            await adapter.turn(agent, "prompt", tmp_path, AsyncMock())
+        assert str(error.value).endswith("failed: ****")
+        assert "private-1234" not in str(error.value)
+        assert spawn.call_args.kwargs["env"]["ARK_AGENT_PLAN_API_KEY"] == secret
+        assert secret not in str(spawn.call_args.args)
+        assert spawn.call_args.args[:4] == ("codex.exe", "exec", "-p", "ark-agent-plan")
+        proc.stdin.write.assert_called_once_with(b"prompt")
+
+    asyncio.run(run())
+    assert "ARK_AGENT_PLAN_API_KEY" not in os.environ
+    config = (home / "ark-agent-plan.config.toml").read_text("utf8")
+    assert secret not in config
+    assert 'base_url = "https://ark.cn-beijing.volces.com/api/plan/v3"' in config
+    assert find_ark_profile() == dict(profile="ark-agent-plan", model="doubao-seed-evolving",
+                                      effort="medium", env_key="ARK_AGENT_PLAN_API_KEY")
+
+
+def test_ark_key_sources(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    monkeypatch.setenv("CUSTOM_ARK_KEY", " custom ")
+    monkeypatch.setenv("ARK_AGENT_PLAN_API_KEY", " fallback ")
+    adapter = ArkSub()
+    assert adapter.extra_env({"api_key": "env:CUSTOM_ARK_KEY"}) == {"ARK_AGENT_PLAN_API_KEY": "custom"}
+    assert adapter.extra_env({}) == {"ARK_AGENT_PLAN_API_KEY": "fallback"}
+    monkeypatch.delenv("CUSTOM_ARK_KEY")
+    with pytest.raises(RuntimeError, match="CUSTOM_ARK_KEY"):
+        adapter.extra_env({"api_key": "env:CUSTOM_ARK_KEY"})
+    with pytest.raises(RuntimeError, match="missing.config.toml"):
+        adapter.extra_env({"profile": "missing"})
+    config = tmp_path / "ark-agent-plan.config.toml"
+    config.write_text("invalid = [")
+    with pytest.raises(RuntimeError, match="配置"):
+        adapter.extra_env({})
+    assert config.read_text() == "invalid = ["
+
+
 def test_ark_sub_models_and_command(tmp_path, monkeypatch):
     codex = tmp_path / ".codex"
     ark = tmp_path / ".arkcli"
@@ -498,10 +557,14 @@ def test_ark_sub_models_and_command(tmp_path, monkeypatch):
     monkeypatch.setattr(Codex, "detect", AsyncMock(return_value=BinaryStatus(
         available=True, path="codex.cmd", version="1.0")))
     adapter = ArkSub()
-    assert "ark-agent-plan.config.toml" in asyncio.run(adapter.detect(tmp_path)).error
+    status = asyncio.run(adapter.detect(tmp_path))
+    assert status.available and status.version == "就绪（在成员中填 Key 即可用）· 1.0"
+    assert not list(codex.iterdir())
     (codex / "alt.config.toml").write_text(
         'model_provider="other"\n[model_providers.other]\nbase_url="https://ark.example"\nenv_key="ALT_KEY"')
     assert find_ark_profile()["env_key"] == "ALT_KEY"
+    assert adapter.extra_env({"api_key": "private"}) == {"ALT_KEY": "private"}
+    assert not (codex / "ark-agent-plan.config.toml").exists()
     (codex / "ark-agent-plan.config.toml").write_text(
         'model="glm-5.4"\nmodel_provider="volc"\nmodel_reasoning_effort="medium"')
     config = ark / "config.yaml"
@@ -547,7 +610,7 @@ def test_ark_sub_models_and_command(tmp_path, monkeypatch):
                     assert args[args.index("-s") + 1] == sandbox
     monkeypatch.delenv("ARK_AGENT_PLAN_API_KEY")
     status = asyncio.run(adapter.detect(tmp_path))
-    assert not status.available and "ARK_AGENT_PLAN_API_KEY" in status.error
+    assert status.available and "在成员中填 Key" in status.version
     with pytest.raises(RuntimeError, match="ARK_AGENT_PLAN_API_KEY"):
         adapter.command("codex.cmd", agent, "hi", tmp_path)
 
@@ -564,10 +627,24 @@ def test_ark_web_crud(tmp_path, monkeypatch):
         path = "/api/groups/1/agents"
         member = dict(display_name="方案评审", handle="ark", adapter_type="ark",
                       model="doubao-seed-evolving", permission="dev")
-        created = client.post(path, json=member)
+        secret = "private-test-key-6789"
+        created = client.post(path, json=member | {"api_key": f" {secret} ", "api_base_url": "ignored"})
         assert created.is_success
         item = f"{path}/{created.json()['id']}"
         assert member.items() <= client.get(item).json().items()
+        for response in (created, client.get(item), client.patch(item, json={"api_key": "  "})):
+            body = response.json()
+            assert body["has_api_key"] and body["api_key_hint"] == "****6789"
+            assert "api_key" not in body and secret not in response.text
+            assert body["api_base_url"] == "" and body["permission"] == "dev"
+        assert secret not in client.get(path).text
+        assert client.patch(item, json={"api_key": "env:1-invalid"}).status_code == 422
+        updated = client.patch(item, json={"api_key": " env:CUSTOM_ARK_KEY "}).json()
+        assert updated["api_key_hint"] == "env:CUSTOM_ARK_KEY"
+        assert not client.patch(item, json={"clear_api_key": True}).json()["has_api_key"]
+        assert client.get(item).json()["api_key_hint"] == ""
+        assert client.patch(item, json=API_MEMBER).json()["has_api_key"]
+        assert not client.patch(item, json=member | {"api_key": ""}).json()["has_api_key"]
         assert "ark" in client.get("/api/diagnostics").json()
         for _ in range(2):
             assert client.get("/api/models").json()["ark"]["default_model"] == PLAN_MODELS[0]

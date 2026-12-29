@@ -208,8 +208,11 @@ def create_app(path: Path = DATA_DIR / "atoa.db") -> FastAPI:
                 changes["api_key"] = ""
             elif not str(changes.get("api_key", "")).strip():
                 changes.pop("api_key", None)
+                if changes.get("adapter_type", old["adapter_type"]) != old["adapter_type"]:
+                    changes["api_key"] = ""
             value = merge(AgentInput, old, changes)
-            if value.api_key and "api_key" not in changes and value.api_base_url != old["api_base_url"]:
+            if (value.adapter_type == "api" and value.api_key and "api_key" not in changes
+                    and value.api_base_url != old["api_base_url"]):
                 raise HTTPException(422, "服务地址已更改，请重新填写或清除 API Key")
             await db.save(value, gid, aid)
             roster_changed = any(getattr(value, k) != old[k] for k in ("handle", "display_name", "enabled"))

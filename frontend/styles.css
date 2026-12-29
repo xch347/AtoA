@@ -130,8 +130,8 @@ textarea{resize:none;width:100%}
 .acl{background:#523b32;color:#ffbc93}
 .amock{background:#31335b;color:#bdbeff}
 .aapi{background:#503916;color:#ffcf73}
-#apiFields{display:contents}
-#apiFields .wide{min-width:0}
+#apiFields,#arkFields{display:contents}
+#apiFields .wide,#arkFields .wide{min-width:0}
 #apiModel{min-width:0}
 #fetchModels{white-space:nowrap;margin-top:5px}
 #modelStatus:not(:empty){margin-top:6px}

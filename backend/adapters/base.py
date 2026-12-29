@@ -101,6 +101,9 @@ class CLI(AgentAdapter):
     def parse(self, event: dict, result: TurnResult):
         ...
 
+    def extra_env(self, agent: dict) -> dict[str, str]:
+        return {}
+
     async def turn(self, agent, prompt, cwd, emit):
         exe = self.resolve(agent["cli_path"])
         args, stdin = self.command(exe, agent, prompt, cwd, agent.get("effective_permission", "chat"))
@@ -108,6 +111,8 @@ class CLI(AgentAdapter):
             raise RuntimeError("批处理路径或参数含特殊字符，请改用 .exe")
         env = {k: v for k, v in os.environ.items() if k.upper() not in {
             "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"}}
+        extra = self.extra_env(agent)
+        env.update(extra)
         spawn = asyncio.create_task(asyncio.create_subprocess_exec(
             *args, cwd=cwd, env=env, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=8 << 20,
@@ -149,6 +154,9 @@ class CLI(AgentAdapter):
                 code = await proc.wait()
                 stderr = (await errors).decode("utf8", "replace").strip()
                 if code or not result.text.strip():
+                    for secret in sorted(extra.values(), key=len, reverse=True):
+                        if secret:
+                            stderr = stderr.replace(secret, "****")
                     raise RuntimeError(stderr[-3000:] or f"{self.name} 没有有效回复（退出码 {code}）")
                 return result
         finally:

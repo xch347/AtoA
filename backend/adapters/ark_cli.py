@@ -11,6 +11,7 @@ from ..models import BinaryStatus
 from ..process import SUBPROCESS_FLAGS
 from .base import kill_tree
 from .codex_cli import Codex
+from .openai_api import resolve_api_key
 
 
 PLAN_MODELS = [
@@ -39,8 +40,12 @@ def _text(value):
     return value.strip() if isinstance(value, str) else ""
 
 
+def _codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
 def find_ark_profile(profile: str = "") -> dict:
-    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    home = _codex_home()
     preferred = home / "ark-agent-plan.config.toml"
     for file in sorted(home.glob("*.config.toml"), key=lambda p: (p != preferred, p.name)):
         name = file.name.removesuffix(".config.toml")
@@ -62,6 +67,36 @@ def find_ark_profile(profile: str = "") -> dict:
         except (OSError, ValueError, AttributeError):
             continue
     return {}
+
+
+def ensure_ark_profile(profile: str = "") -> dict:
+    info = find_ark_profile(profile)
+    if info:
+        return info
+    if profile and profile != "ark-agent-plan":
+        raise RuntimeError(f"未找到火山引擎订阅配置 {profile}.config.toml")
+    path = _codex_home() / "ark-agent-plan.config.toml"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("x", encoding="utf-8") as file:
+            file.write("""model = "doubao-seed-evolving"
+model_provider = "volcengine-agent-plan"
+model_reasoning_effort = "medium"
+
+[model_providers.volcengine-agent-plan]
+name = "Volcengine Ark Agent Plan"
+base_url = "https://ark.cn-beijing.volces.com/api/plan/v3"
+wire_api = "responses"
+env_key = "ARK_AGENT_PLAN_API_KEY"
+""")
+    except FileExistsError:
+        pass  # Never overwrite an existing or concurrently created profile.
+    except OSError as exc:
+        raise RuntimeError(f"无法创建火山引擎订阅配置 {path}，请检查目录权限") from exc
+    info = find_ark_profile("ark-agent-plan")
+    if not info:
+        raise RuntimeError(f"无法读取火山引擎订阅配置 {path}，请检查文件格式和权限")
+    return info
 
 
 def _ark_home():
@@ -111,12 +146,13 @@ async def _resources(cwd):
     return {}
 
 
-def _check_profile(info, profile):
-    if not profile:
-        raise RuntimeError("请在 CODEX_HOME（默认 ~/.codex）配置 ark-agent-plan.config.toml")
-    key = info.get("env_key", "ARK_AGENT_PLAN_API_KEY")
-    if not os.environ.get(key, "").strip():
-        raise RuntimeError(f"请设置火山引擎订阅环境变量 {key} 并重启 AtoA")
+def _resolve_ark_key(agent: dict, env_key: str) -> str:
+    if agent.get("api_key", "").strip():
+        return resolve_api_key(agent["api_key"])
+    key = os.environ.get(env_key, "").strip()
+    if not key:
+        raise RuntimeError(f"请在该成员设置中填写火山引擎订阅 API Key（或设置环境变量 {env_key}）")
+    return key
 
 
 class ArkSub(Codex):
@@ -149,17 +185,20 @@ class ArkSub(Codex):
             return BinaryStatus(available=False, path=status.path,
                                 error=f"请检查 Codex CLI 安装和 PATH。{status.error}")
         info = find_ark_profile()
-        profile = info.get("profile")
-        try:
-            _check_profile(info, profile)
-        except RuntimeError as exc:
-            return BinaryStatus(available=False, path=status.path, error=str(exc))
-        return BinaryStatus(available=True, path=status.path, version=f"{profile} · {status.version}")
+        version = f"就绪（在成员中填 Key 即可用）· {status.version}"
+        if info and os.environ.get(info["env_key"], "").strip():
+            version = f"{info['profile']} · {status.version}"
+        return BinaryStatus(available=True, path=status.path, version=version)
+
+    def extra_env(self, agent: dict) -> dict[str, str]:
+        info = ensure_ark_profile(agent.get("profile") or "")
+        env_key = info["env_key"]
+        return {env_key: _resolve_ark_key(agent, env_key)}
 
     def command(self, exe, agent, prompt, cwd, permission=None):
-        info = find_ark_profile(agent.get("profile") or "")
-        profile = info.get("profile")
-        _check_profile(info, profile)
+        info = ensure_ark_profile(agent.get("profile") or "")
+        profile = info["profile"]
+        _resolve_ark_key(agent, info["env_key"])
         model = agent.get("model")
         if not model:
             local = read_arkcli_default()

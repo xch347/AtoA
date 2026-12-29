@@ -402,14 +402,10 @@ function configureProvider(row, gid) {
     model.focus();
   };
   base.oninput = syncBase;
-  clear.onchange = () => {
-    key.disabled = clear.checked;
-    if (clear.checked) key.value = "";
-  };
   fetchButton.onclick = async () => {
     if (!base.reportValidity()) return;
     const body = {api_base_url:base.value, api_key:key.value};
-    if (row.id && !clear.checked) Object.assign(body, {agent_id:row.id, group_id:gid});
+    if (row.adapter_type === "api" && row.id && !clear.checked) Object.assign(body, {agent_id:row.id, group_id:gid});
     fetchButton.disabled = true;
     status.textContent = "正在拉取模型…";
     try {
@@ -446,6 +442,12 @@ function edit(agent, row = {}) {
     ["enabled","启用成员","checkbox"],["role_prompt","角色提示词","textarea"],["cli_path","CLI 路径（留空自动查找）","wide"]
   ] : [["name","群名称","required maxlength=80"],["topic","讨论主题","textarea"],["workspace_path","项目目录（可选）","folder"]];
   const defaultAdapter = row.adapter_type || "codex";
+  function keyFields(adapter, keyId, clearId, label, placeholder) {
+    const saved = defaultAdapter === adapter && row.has_api_key;
+    const hint = saved ? `已保存：${row.api_key_hint}（留空保持不变）` : placeholder;
+    return `<label class="wide">${label}<input id="${keyId}" type="password" name="api_key" autocomplete="new-password" maxlength="500" placeholder="${esc(hint)}"></label>
+      <label class="wide" ${saved?"":"hidden"}><input id="${clearId}" type="checkbox" name="clear_api_key" ${saved?"":"disabled"}> 清除已保存的密钥</label>`;
+  }
   $("fields").innerHTML = fields.map(([name,label,type=""])=>{
     let control;
     if (type==="folder") return `<div class="wide"><label for="directory">${label}</label><div class="bar"><input id="directory" name="workspace_path" maxlength="500" placeholder="留空使用纯聊天模式" value="${esc(row[name])}"><button type="button" id="browse">浏览…</button></div></div>`;
@@ -456,9 +458,7 @@ function edit(agent, row = {}) {
     if (type==="provider") return `<fieldset id="apiFields" hidden disabled>
       <label>服务商预设<select id="preset"></select></label>
       <label class="wide">API Base URL<input id="apiBase" type="url" required maxlength="500" name="api_base_url" placeholder="https://api.deepseek.com/v1" value="${esc(row.api_base_url)}"></label>
-      <label class="wide">API Key（支持 env:变量名）<input id="apiKey" type="password" name="api_key" autocomplete="new-password" maxlength="500"
-        placeholder="${row.has_api_key ? "已保存："+esc(row.api_key_hint)+"（留空保持不变）" : "本地 Ollama 可留空"}"></label>
-      <label class="wide" ${row.has_api_key?"":"hidden"}><input id="clearKey" type="checkbox" name="clear_api_key"> 清除已保存的密钥</label>
+      ${keyFields("api", "apiKey", "clearKey", "API Key（支持 env:变量名）", "本地 Ollama 可留空")}
       <div class="wide"><label for="apiModel">模型 ID</label><div class="bar">
         <input id="apiModel" name="model" list="apiModelList" required maxlength="120" placeholder="选择模型或输入端点 ID" value="${defaultAdapter==="api"?esc(row.model):""}">
         <datalist id="apiModelList"></datalist><button type="button" id="fetchModels">拉取模型</button>
@@ -466,6 +466,9 @@ function edit(agent, row = {}) {
       <label class="wide">思考强度（可选）<select name="effort"><option value="">跟随默认</option>
         ${["low","medium","high"].map(v=>`<option ${defaultAdapter==="api" && v===row.effort?"selected":""}>${v}</option>`).join("")}</select></label>
       <small class="wide">付费 API 成员仅参与群聊讨论，不读写本地文件</small>
+    </fieldset>
+    <fieldset id="arkFields" hidden disabled>
+      ${keyFields("ark", "arkApiKey", "clearArkKey", "订阅 API Key（支持 env:变量名，留空读环境变量）", "粘贴火山方舟订阅 Key，或留空读取环境变量")}
     </fieldset>`;
     if (type==="adapter") control = `<select name="${name}">${Object.keys(adapterNames).map(t=>`<option value="${t}" ${defaultAdapter===t?"selected":""}>${adapterNames[t]}</option>`).join("")}</select>`;
     else if (type==="model") return `<div class="modelField"><div class="modelHeader">
@@ -503,6 +506,12 @@ function edit(agent, row = {}) {
       }
     };
     const effortSel = document.querySelector("#fields > label select[name=effort]");
+    for (const [key, clear] of [[$("apiKey"), $("clearKey")], [$("arkApiKey"), $("clearArkKey")]]) {
+      clear.onchange = () => {
+        key.disabled = clear.checked;
+        if (clear.checked) key.value = "";
+      };
+    }
     const refreshProvider = configureProvider(row, gid);
     refreshProvider();
     let cliPermission = permission.value;
@@ -513,6 +522,7 @@ function edit(agent, row = {}) {
       adapterSel.parentElement.classList.toggle("wide", isArk);
       modelSel.parentElement.classList.toggle("wide", isArk);
       $("apiFields").hidden = $("apiFields").disabled = !isApi;
+      $("arkFields").hidden = $("arkFields").disabled = !isArk;
       if (!permission.disabled) cliPermission = permission.value;
       permission.value = isApi ? "chat" : cliPermission;
       permission.disabled = isApi;
@@ -551,7 +561,10 @@ function edit(agent, row = {}) {
     if (agent) {
       data.enabled = !!data.enabled;
       if (data.adapter_type === "api") data.permission = "chat";
-      if (data.adapter_type === "ark") data.cli_path = "";
+      if (data.adapter_type === "ark") {
+        data.cli_path = "";
+        data.profile = defaultAdapter === "ark" ? row.profile : "";
+      }
       if (data.clear_api_key) data.clear_api_key = true;
       data.profile = data.profile || "";
       data.model = data.model || "";
@@ -568,6 +581,7 @@ $("title").onclick = () => edit(false,group);
 $("close").onclick = () => dialog.close();
 dialog.addEventListener("close", () => {
   if ($("apiKey")) $("apiKey").value = "";
+  if ($("arkApiKey")) $("arkApiKey").value = "";
 });
 $("add").onclick = $("add2").onclick = () => edit(true);
 $("members").onclick = e => {
